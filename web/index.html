@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Seen — search photos by description</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;1,9..144,400&family=Manrope:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#0d0d0d;--soft:#6f6f6f;--line:#e8e8e8;--blue:#1f3cff;--bg:#fff}
+*{box-sizing:border-box;margin:0}
+body{font:15px/1.5 Manrope,system-ui,sans-serif;color:var(--ink);background:var(--bg);padding-left:64px}
+nav{position:fixed;left:0;top:0;bottom:0;width:64px;border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:18px 0;gap:22px;background:var(--bg);z-index:5}
+nav .mark{width:28px;height:28px;border-radius:50%;background:var(--blue);position:relative}
+nav .mark::after{content:"";position:absolute;inset:9px;border-radius:50%;background:var(--bg)}
+nav button{width:38px;height:38px;border:0;border-radius:10px;background:none;cursor:pointer;color:var(--soft);display:grid;place-items:center}
+nav button:hover,nav button.on{background:#f2f2f2;color:var(--ink)}
+.top{position:sticky;top:0;background:#ffffffee;backdrop-filter:blur(8px);z-index:4;padding:18px 36px;border-bottom:1px solid var(--line);display:flex;gap:16px;align-items:center}
+.search{flex:1;display:flex;align-items:center;gap:10px;background:#f4f4f4;border:1.5px solid transparent;border-radius:12px;padding:0 16px;transition:.15s}
+.search:focus-within{background:#fff;border-color:var(--blue)}
+#q{flex:1;border:0;background:none;outline:none;font:500 17px Manrope;padding:13px 0}
+.meta{font-size:13px;color:var(--soft);white-space:nowrap}
+.chips{display:flex;gap:8px;padding:16px 36px 0;overflow-x:auto;scrollbar-width:none}
+.chips button{border:1px solid var(--line);background:#fff;border-radius:999px;padding:6px 14px;font:500 13px Manrope;cursor:pointer;white-space:nowrap;color:#333}
+.chips button:hover{border-color:var(--ink)}
+header.echo{padding:42px 36px 26px;display:flex;justify-content:space-between;align-items:flex-end;gap:24px}
+h1{font:italic 400 clamp(30px,4.4vw,56px)/1.05 Fraunces,serif;letter-spacing:-.02em;max-width:22ch}
+h1 em{font-style:normal;font-weight:500;color:var(--blue)}
+.echo .meta{text-align:right;line-height:1.7}
+.grid{display:flex;gap:14px;align-items:flex-start;padding:0 36px 60px}
+.grid .col{flex:1;min-width:0}
+.tile{break-inside:avoid;margin-bottom:14px;position:relative;cursor:zoom-in;border-radius:4px;overflow:hidden;background:#f2f2f2;animation:in .4s both}
+@keyframes in{from{opacity:0;transform:translateY(8px)}}
+.tile img{width:100%;display:block}
+.tile .rank{position:absolute;left:10px;top:10px;background:#fff;color:var(--ink);font:700 12px Manrope;border-radius:6px;padding:2px 7px}
+.tile .bar{position:absolute;left:0;bottom:0;height:3px;background:var(--blue)}
+.tile .hover{position:absolute;inset:auto 0 0 0;padding:28px 12px 10px;background:linear-gradient(transparent,#000a);color:#fff;font-size:12px;display:flex;justify-content:space-between;opacity:0;transition:.2s}
+.tile:hover .hover{opacity:1}
+.tile .hover button{background:#fff;border:0;border-radius:6px;font:700 11px Manrope;padding:4px 8px;cursor:pointer}
+.empty{padding:80px 36px;color:var(--soft)}
+dialog{border:0;padding:0;max-width:min(1100px,94vw);width:100%;border-radius:8px;box-shadow:0 30px 80px #0004}
+dialog::backdrop{background:#0d0d0dcc}
+.lb{display:grid;grid-template-columns:1.4fr 1fr}
+.lb img{width:100%;height:100%;max-height:80vh;object-fit:contain;background:#111}
+.lb aside{padding:26px;overflow:auto;max-height:80vh}
+.lb h3{font:500 13px Manrope;color:var(--soft);text-transform:uppercase;letter-spacing:.08em;margin:0 0 10px}
+.lb ol{padding-left:18px;margin-bottom:24px;font-size:14px}
+.lb ol li{margin-bottom:6px}
+.strip{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.strip img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:3px;cursor:pointer}
+#drop{display:none;position:fixed;inset:0;background:#1f3cffdd;color:#fff;font:italic 44px Fraunces;place-items:center;z-index:9}
+body.over #drop{display:grid}
+@media(max-width:760px){body{padding-left:0}nav{display:none}.lb{grid-template-columns:1fr}.lb img{max-height:55vh}.top,.chips,header.echo,.grid{padding-left:16px;padding-right:16px}}
+</style>
+</head>
+<body>
+<nav>
+  <div class="mark" title="Seen"></div>
+  <button class="on" title="Text search" onclick="$('q').focus()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
+  <button title="Search by image" onclick="$('file').click()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/></svg></button>
+  <button title="Random" onclick="random()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg></button>
+  <input type="file" id="file" accept="image/*" hidden>
+</nav>
+
+<div class="top">
+  <form class="search" id="f"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#888" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="q" placeholder="Describe a photo — “two kids jumping into a lake at sunset”" autocomplete="off"></form>
+  <span class="meta" id="stats">loading</span>
+</div>
+<div class="chips" id="chips"></div>
+
+<header class="echo"><h1 id="title">Search <em>12,000 photos</em> by what’s in them, not by tags.</h1><div class="meta" id="timing"></div></header>
+<main class="grid" id="grid"></main>
+
+<dialog id="lb" onclick="if(event.target===this)this.close()"><div class="lb"><img id="lbimg" alt=""><aside>
+  <h3>Human captions</h3><ol id="caps"></ol><h3>Looks similar</h3><div class="strip" id="strip"></div></aside></div></dialog>
+<div id="drop">Drop a photo to find similar ones</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => s.replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+let last = [], lastCols = 0;
+const IDEAS = ["dog catching a frisbee", "street musician playing guitar", "snowboarder in mid air", "a crowded market at night",
+  "child with a red balloon", "people climbing a rock wall", "man fixing a bicycle", "wedding couple on a beach", "a rainy city street"];
+$("chips").innerHTML = IDEAS.map(t => `<button onclick="go('${t}')">${t}</button>`).join("");
+
+function render(results, title, timing) {
+  $("title").innerHTML = title;
+  $("timing").innerHTML = timing;
+  const top = results[0]?.score || 1;
+  last = results;
+  const html = results.map((r, i) => `<div class="tile" style="animation-delay:${i * 25}ms" onclick="open_('${r.id}')">
+    <img src="/image/${r.id}" loading="lazy" alt=""><span class="rank">${i + 1}</span>
+    <div class="hover"><span>similarity ${r.score.toFixed(3)}</span><button onclick="event.stopPropagation();like('${r.id}')">More like this</button></div>
+    <span class="bar" style="width:${Math.max(8, 100 * r.score / top)}%"></span></div>`);
+  // row-major masonry: rank i goes to column i % n, so 1-2-3-4 read across the
+  // top row (CSS columns would stack 1..6 down the first column instead)
+  const n = innerWidth > 1300 ? 4 : innerWidth > 980 ? 3 : innerWidth > 560 ? 2 : 1;
+  const cols = Array.from({length: n}, () => []);
+  html.forEach((h, i) => cols[i % n].push(h));
+  $("grid").innerHTML = html.length ? cols.map(c => `<div class="col">${c.join("")}</div>`).join("") : `<div class="empty">No results.</div>`;
+  scrollTo({top: 0, behavior: "smooth"});
+}
+
+async function go(q) {
+  $("q").value = q;
+  const d = await fetch(`/search?k=24&q=${encodeURIComponent(q)}`).then(r => r.json());
+  render(d.results, `“${esc(q)}”`, `${d.cached ? "cached · " : ""}${d.ms} ms<br>top 24 of ${window.N?.toLocaleString() || ""}`);
+}
+async function like(id) {
+  const d = await fetch(`/similar/${id}?k=24`).then(r => r.json());
+  render(d.results, `Photos like <em>this one</em>`, `image → image`);
+}
+async function open_(id) {
+  $("lbimg").src = `/image/${id}`; $("caps").innerHTML = ""; $("strip").innerHTML = ""; $("lb").showModal();
+  const [c, s] = await Promise.all([fetch(`/captions/${id}`).then(r => r.json()), fetch(`/similar/${id}?k=6`).then(r => r.json())]);
+  $("caps").innerHTML = c.captions.map(t => `<li>${esc(t)}</li>`).join("");
+  $("strip").innerHTML = s.results.map(r => `<img src="/image/${r.id}" onclick="open_('${r.id}')" alt="">`).join("");
+}
+async function byImage(file) {
+  const fd = new FormData(); fd.append("file", file);
+  const d = await fetch("/search/image?k=24", {method: "POST", body: fd}).then(r => r.json());
+  render(d.results, `Photos like <em>${esc(file.name)}</em>`, `${d.ms} ms · image → image`);
+}
+function random() { go(IDEAS[Math.floor(Math.random() * IDEAS.length)]); }
+
+$("f").onsubmit = e => { e.preventDefault(); const q = $("q").value.trim(); q && go(q); };
+$("file").onchange = e => e.target.files[0] && byImage(e.target.files[0]);
+addEventListener("dragover", e => { e.preventDefault(); document.body.classList.add("over"); });
+addEventListener("dragleave", e => { if (!e.relatedTarget) document.body.classList.remove("over"); });
+addEventListener("drop", e => { e.preventDefault(); document.body.classList.remove("over"); e.dataTransfer.files[0] && byImage(e.dataTransfer.files[0]); });
+addEventListener("resize", () => { const n = innerWidth > 1300 ? 4 : innerWidth > 980 ? 3 : innerWidth > 560 ? 2 : 1;
+  if (last.length && n !== lastCols) { lastCols = n; render(last, $("title").innerHTML, $("timing").innerHTML); } });
+addEventListener("keydown", e => { if (e.key === "/" && document.activeElement !== $("q")) { e.preventDefault(); $("q").focus(); } });
+fetch("/stats").then(r => r.json()).then(s => {
+  window.N = s.images;
+  $("stats").textContent = `${s.images.toLocaleString()} images · ${s.index} index · ${s.dim}-d CLIP`;
+  $("title").innerHTML = `Search <em>${s.images.toLocaleString()} photos</em> by what’s in them, not by tags.`;
+});
+</script>
+</body>
+</html>

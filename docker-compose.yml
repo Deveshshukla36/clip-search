@@ -1,0 +1,11 @@
+# The dataset and index live on the host (./data) and are mounted read-only,
+# so the image stays small. The index in ./index ships with the repo.
+services:
+  api:
+    build: .
+    ports: ["8000:8000"]
+    environment: { REDIS_URL: "redis://redis:6379", PORT: "8000", FETCH_DATA: "0" }
+    volumes: ["./data:/data:ro"]
+    depends_on: [redis]
+  redis:
+    image: redis:7-alpine

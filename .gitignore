@@ -1,0 +1,9 @@
+data/
+__pycache__/
+.pytest_cache/
+.coverage
+index/*.faiss
+.env
+*.log
+.venv/
+.hf-cache/
