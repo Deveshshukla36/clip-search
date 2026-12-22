@@ -1,0 +1,10 @@
+# Render free web service: text search over 12k photos, streamed from Hugging Face.
+services:
+  - type: web
+    name: clip-search
+    runtime: docker
+    plan: free
+    healthCheckPath: /stats
+    envVars:
+      - key: CLIP_VISION
+        value: "0"

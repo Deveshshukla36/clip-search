@@ -1,0 +1,4 @@
+-r requirements.txt
+# only to build the index (python -m search.index) or run CLIP_BACKEND=torch
+torch>=2.2
+transformers>=4.45

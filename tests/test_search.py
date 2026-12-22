@@ -55,7 +55,7 @@ def world(tmp_path, monkeypatch):
     faiss.write_index(make_index(emb), str(idx / "flat.faiss"))
     monkeypatch.setattr(model_mod, "Clip", FakeClip)
     monkeypatch.setattr(api.Engine.__init__, "__defaults__", (idx, "flat"))
-    monkeypatch.setattr(data_mod.Flickr30k.__init__, "__defaults__", (tmp_path,))
+    monkeypatch.setattr(data_mod.Flickr30k.__init__, "__defaults__", (tmp_path, False))
     monkeypatch.delenv("REDIS_URL", raising=False)
     return ds, names
 
@@ -88,3 +88,105 @@ def test_api(world):
         assert c.get("/image/nope.jpg").status_code == 404
         assert c.post("/search/image", files={"file": ("x.png", b"not an image")}).status_code == 415
         assert c.get("/stats").json()["images"] == 6
+
+
+class FakeCDN:
+    """Stands in for httpx.Client: the Hub redirects to a signed URL, and range
+    requests are served from the local test zip. Expires the URL once on demand."""
+
+    def __init__(self, zip_path):
+        self.blob, self.gets, self.heads, self.expire_next = zip_path.read_bytes(), 0, 0, False
+
+    def head(self, url, follow_redirects=False):
+        self.heads += 1
+        return type("R", (), {"headers": {"location": f"https://cdn.test/zip?Expires=9999999999&v={self.heads}"}})()
+
+    def get(self, url, headers):
+        self.gets += 1
+        a, b = map(int, headers["Range"][6:].split("-"))
+        code = 403 if self.expire_next else 206
+        self.expire_next = False
+        r = type("R", (), {"status_code": code, "content": self.blob[a:b + 1]})()
+        r.raise_for_status = lambda: None
+        return r
+
+
+def test_remote_reads_match_local_and_are_cached(world, tmp_path, monkeypatch):
+    ds, names = world
+    zmap = data_mod.write_zipmap(names, tmp_path / "flickr30k-images.zip", tmp_path / "zipmap.json")
+    assert set(zmap) == set(names)
+    monkeypatch.setattr(data_mod, "ZIPMAP", tmp_path / "zipmap.json")
+    monkeypatch.setenv("PHOTO_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("PHOTO_CACHE_MAX", "4")
+    import huggingface_hub, httpx
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", lambda *a, **k: tmp_path / "flickr_annotations_30k.csv")
+    cdn = FakeCDN(tmp_path / "flickr30k-images.zip")
+    monkeypatch.setattr(httpx, "Client", lambda **k: cdn)
+    rd = data_mod.Flickr30k(tmp_path, remote=True)
+    assert set(rd.members) == set(names) and len(rd.rows) == 6
+    assert rd.bytes(names[0]) == ds.bytes(names[0])
+    assert rd.bytes(names[0]) == ds.bytes(names[0]) and cdn.gets == 1  # second read from disk cache
+    cdn.expire_next = True
+    assert rd.bytes(names[1]) == ds.bytes(names[1]) and cdn.heads == 2  # 403 -> URL resolved again
+    rd.warm(names)
+    assert len(list((tmp_path / "cache").glob("*.jpg"))) <= 4  # cache stays capped
+
+
+def test_text_only_mode_hides_upload(world, monkeypatch):
+    class TextOnly(FakeClip):
+        vision = None
+
+    monkeypatch.setattr(model_mod, "Clip", TextOnly)
+    with TestClient(api.app) as c:
+        assert c.get("/stats").json()["image_upload"] is False
+        buf = io.BytesIO(); Image.new("RGB", (8, 8)).save(buf, "PNG")
+        assert c.post("/search/image", files={"file": ("g.png", buf.getvalue())}).status_code == 503
+
+
+def test_onnx_clip_pads_with_eot_and_preprocesses(monkeypatch):
+    import sys, types
+    seen = {}
+
+    class Enc:
+        def __init__(self, n):
+            self.ids = [49406] + [7] * n + [49407]
+
+    class Tok:
+        @staticmethod
+        def from_file(path):
+            return Tok()
+
+        def enable_truncation(self, n):
+            seen["trunc"] = n
+
+        def encode_batch(self, texts):
+            return [Enc(len(t)) for t in texts]
+
+    class Sess:
+        def __init__(self, path, so, providers):
+            self.path = path
+
+        def run(self, _, feed):
+            x = next(iter(feed.values()))
+            seen[self.path] = x
+            return [np.ones((len(x), 512), np.float16)]
+
+    class SO:
+        pass
+
+    ort = types.SimpleNamespace(SessionOptions=SO, InferenceSession=Sess,
+                                GraphOptimizationLevel=types.SimpleNamespace(ORT_ENABLE_BASIC=1))
+    monkeypatch.setitem(sys.modules, "onnxruntime", ort)
+    monkeypatch.setitem(sys.modules, "tokenizers", types.SimpleNamespace(Tokenizer=Tok))
+    import huggingface_hub
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", lambda repo, f: f)
+    c = model_mod.OnnxClip(vision=True)
+    v = c.texts(["ab", "abcd"])
+    ids = seen["onnx/text_model_q4f16.onnx"]
+    assert ids.shape == (2, 6) and (ids[0, -2:] == 49407).all() and seen["trunc"] == 77
+    assert v.dtype == np.float32 and np.allclose(np.linalg.norm(v, axis=1), 1)
+    px = seen.setdefault("x", None) or c.images([Image.new("RGB", (300, 200), (255, 0, 0))])
+    assert seen["onnx/vision_model_fp16.onnx"].shape == (1, 3, 224, 224)
+    assert model_mod.OnnxClip.__name__ == type(model_mod.Clip("onnx")).__name__
+    with pytest.raises(RuntimeError):
+        model_mod.OnnxClip(vision=False).images([Image.new("RGB", (8, 8))])

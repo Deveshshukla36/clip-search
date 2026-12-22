@@ -17,7 +17,7 @@ from pathlib import Path
 import faiss
 import numpy as np
 
-from .data import DATA, Flickr30k
+from .data import DATA, Flickr30k, write_zipmap
 
 OUT = Path(os.getenv("INDEX_DIR", Path(__file__).parent.parent / "index"))
 
@@ -36,7 +36,7 @@ def make_index(emb, kind="flat"):
 def build(n=12000, batch=64, kind="flat", out=OUT):
     from .model import Clip
     out = Path(out); out.mkdir(parents=True, exist_ok=True)
-    ds, clip = Flickr30k(), Clip()
+    ds, clip = Flickr30k(), Clip("torch")  # index with full precision
     names = ds.select(n)
     emb = np.zeros((len(names), clip.dim), np.float32)
     ckpt, start = out / "partial.npz", 0
@@ -65,6 +65,7 @@ def build(n=12000, batch=64, kind="flat", out=OUT):
     np.save(out / "embeddings.npy", emb)
     (out / "ids.json").write_text(json.dumps(names))
     faiss.write_index(make_index(emb, kind), str(out / f"{kind}.faiss"))
+    write_zipmap(names, ds.zip_path, out / "zipmap.json")  # lets servers stream photos remotely
     ckpt.unlink(missing_ok=True)
     print(f"indexed {len(names)} images in {time.time() - t0:.0f}s -> {out}")
 

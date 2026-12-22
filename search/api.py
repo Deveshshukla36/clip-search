@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -15,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel, Field
 
-from .data import Flickr30k, fetch_dataset
+from .data import Flickr30k
 from .index import OUT, make_index
 
 ROOT = Path(__file__).parent.parent
@@ -101,12 +102,20 @@ async def lifespan(app):
     from .model import Clip
     clip = await asyncio.to_thread(Clip)
     S["engine"] = Engine(clip)
-    if os.getenv("FETCH_DATA") == "1":
-        await asyncio.to_thread(fetch_dataset)
     S["data"] = await asyncio.to_thread(Flickr30k)
     S["text"] = Batcher(clip.texts)
     S["cache"] = Cache()
+    if S["data"].remote:  # pre-fetch the photos the example chips show, in the background
+        asyncio.get_running_loop().run_in_executor(None, warm_examples)
     yield
+
+
+def warm_examples(k=24):
+    html = (Path(__file__).parent.parent / "web" / "index.html").read_text(encoding="utf-8")
+    ideas = json.loads(re.search(r"const IDEAS = (\[.*?\]);", html, re.S).group(1))
+    vecs = S["engine"].clip.texts([" ".join(q.lower().split()) for q in ideas])
+    names = [r["id"] for res in S["engine"].knn(vecs, k) for r in res]
+    S["data"].warm(dict.fromkeys(names))
 
 
 app = FastAPI(title="CLIP search", lifespan=lifespan, default_response_class=ORJSONResponse)
@@ -159,6 +168,8 @@ async def similar(name: str, k: int = Query(12, ge=1, le=100)):
 
 @app.post("/search/image")
 async def search_image(file: UploadFile = File(...), k: int = 12):
+    if not image_upload():
+        raise HTTPException(503, "image search is off on this server (CLIP_VISION=0)")
     try:
         img = Image.open(io.BytesIO(await file.read())).convert("RGB")
     except Exception:
@@ -188,7 +199,12 @@ def captions(name: str):
 def stats():
     e = S["engine"]
     return {"images": len(e.ids), "dim": int(e.emb.shape[1]), "index": e.kind,
-            "cache": "redis" if S["cache"].r else "memory"}
+            "cache": "redis" if S["cache"].r else "memory", "image_upload": image_upload()}
+
+
+def image_upload():
+    """Free 512 MB hosts run text-only (CLIP_VISION=0); 'similar' still works from stored vectors."""
+    return getattr(S["engine"].clip, "vision", True) is not None
 
 
 app.mount("/", StaticFiles(directory=ROOT / "web", html=True), name="web")

@@ -25,7 +25,7 @@ def recall(idx, queries, truth, ks=(1, 5, 10)):
 
 
 def main():
-    ds, clip = Flickr30k(), Clip()
+    ds, clip = Flickr30k(), Clip()  # CLIP_BACKEND=torch|onnx (default onnx, as served)
     ids = json.loads((OUT / "ids.json").read_text())
     emb = np.load(OUT / "embeddings.npy")
     pos = {n: i for i, n in enumerate(ids)}

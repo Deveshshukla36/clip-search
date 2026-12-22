@@ -13,19 +13,38 @@ query:            text  ──► CLIP text encoder (micro-batched) ──► Fa
 
 ## Run
 
+The index (12k CLIP vectors) ships in `index/`, so it can run without the dataset:
+
 ```
-pip install torch -r requirements.txt
-# put flickr30k-images.zip + flickr_annotations_30k.csv in data/  (Hugging Face: nlphuji/flickr30k, 4.4 GB)
-python -m search.index --n 12000        # ~20 min on a 12-core CPU, resumable
+pip install -r requirements.txt         # no PyTorch needed to serve
 uvicorn search.api:app --port 8002      # http://127.0.0.1:8002
 ```
 
-Images are read straight from the zip, so the 4.4 GB archive is never extracted.
-If a `.hf-cache` folder sits next to the project, model weights are cached there,
-keeping everything on the same drive.
+With no local dataset, photos stream from the Hugging Face copy of the Flickr30k zip
+(see *Hosting* below). For the full local setup:
 
-Docker: build the index on the host first, then `docker compose up --build`. The API and
-Redis start, with `./data` mounted read-only.
+```
+# data/: flickr30k-images.zip + flickr_annotations_30k.csv  (Hugging Face: nlphuji/flickr30k, 4.4 GB)
+pip install -r requirements-index.txt   # adds PyTorch + transformers
+python -m search.index --n 12000        # ~20 min on a 12-core CPU, resumable
+docker compose up --build               # API + Redis, ./data mounted read-only, image upload on
+```
+
+Images are read straight from the zip, so the 4.4 GB archive is never extracted.
+
+## Hosting on 512 MB (Render free tier)
+
+The Docker image's defaults fit a free 512 MB instance (`render.yaml`):
+
+- **No PyTorch.** Queries are encoded by ONNX exports of the same CLIP. The text tower is
+  4-bit block-quantised (q4f16, ~100 MB) with no accuracy loss (table below). The fp16 image
+  tower is optional (`CLIP_VISION=0` on free hosts): "more like this" still works from the
+  stored vectors, and only uploading your own photo is turned off.
+- **No dataset download.** `index/zipmap.json` records where each indexed photo sits in
+  the Flickr30k zip, so the server fetches one photo with one HTTP range request to the
+  Hub's CDN. Photos are then cached on disk (capped), and the example searches are
+  pre-fetched at startup.
+- Measured peak memory: **286 MB** (against 896 MB with PyTorch and both towers).
 
 ## API
 
@@ -41,27 +60,30 @@ Redis start, with `./data` mounted read-only.
 
 | What | Result | Command |
 |---|---|---|
-| Text → image recall@5, Flickr30k 1k test gallery | **83.4%** (R@1 58.8%, R@10 90.1%) | `python -m bench.recall` |
-| Image → text recall@5, 5k test captions | **95.0%** (R@1 79.5%, R@10 98.1%) | same |
+| Text → image recall@5, Flickr30k 1k test gallery | **83.4%** (R@1 58.8%, R@10 90.1%) | `CLIP_BACKEND=torch python -m bench.recall` |
+| Same, as served (4-bit ONNX text encoder) | **83.9%** (R@1 58.6%, R@10 90.2%) | `python -m bench.recall` |
+| Image → text recall@5, 5k test captions | **95.0%** full precision, 94.5% as served | same |
 | Text → image recall@5, searching all 12,000 | 50.3% (harder, and underestimated: many other photos really do match a caption) | same |
-| Single user, top-5 | 46 ms p50 cold, 1.2 ms cached | see README notes |
-| 100 concurrent, cold | client p50 654 ms, p95 784 ms | `python -m bench.latency --n 100` |
-| 100 concurrent, cached | client p50 116 ms, p95 173 ms | same |
-| 100 queries in one `/search/batch` call | ~400 ms total (~4 ms per query) | same |
+| Single user, top-5 (ONNX, as served) | 30 ms p50 cold, 1.4 ms cached (PyTorch: 46 ms) | 20 sequential queries |
+| 100 concurrent, cold | client p50 587 ms, p95 671 ms | `python -m bench.latency --n 100` |
+| 100 concurrent, cached | client p50 135 ms, p95 209 ms | same |
+| 100 queries in one `/search/batch` call | ~410 ms total (~4 ms per query) | same |
 | Indexing | 12,000 images in 20 min (10 img/s, CPU) | `python -m search.index` |
+| Rejected: int8 ONNX text encoder | recall@5 fell to 71.3% (vectors only 0.73–0.84 cosine to PyTorch) | `CLIP_TEXT_PRECISION=quantized python -m bench.recall` |
 
 The 1k-gallery numbers match OpenAI's published zero-shot CLIP ViT-B/32 results on
-Flickr30k (58.8 / 83.5 / 89.9), which confirms the pipeline is wired correctly. Most of the
+Flickr30k (58.8 / 83.5 / 89.9), which confirms the pipeline is wired correctly. All latency figures are on a 12-core laptop; a free host's ~0.1 CPU is far slower. Most of the
 "100 concurrent, cold" time is CLIP encoding 100 queries on one CPU. A GPU, or more
 replicas, would cut it roughly in proportion.
 
 ## Layout
 
 ```
-search/  data.py (zip reader), model.py (CLIP), index.py (embed + Faiss), api.py
+search/  data.py (local or remote zip reader), model.py (CLIP: ONNX or PyTorch), index.py (embed + Faiss), api.py
+index/   embeddings.npy, ids.json, zipmap.json (photo byte offsets in the zip)
 bench/   recall.py, latency.py
 web/     gallery UI
-tests/   pytest (fake 6-image dataset + fake CLIP, no downloads needed)
+tests/   pytest (fake 6-image dataset, fake CLIP and fake CDN, no downloads needed)
 ```
 
 Full write-up (design, problems faced, improvements): [docs/CLIP Multi-Modal Search.pdf](docs/CLIP%20Multi-Modal%20Search.pdf)
