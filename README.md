@@ -1,5 +1,7 @@
 # clip-search
 
+**Live demo:** https://clip-search.onrender.com — text search and "more like this" over all 12,000 photos. Free hosting: the first visit after 15 idle minutes takes about a minute to wake up.
+
 Search 12,000 Flickr30k photos by describing them ("two kids jumping into a lake
 at sunset"), or by dropping in a photo to find similar ones. OpenAI's CLIP maps text
 and images into the same 512-dimensional space. Faiss finds the nearest photos, and
