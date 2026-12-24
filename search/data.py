@@ -120,6 +120,11 @@ class Flickr30k:
         except OSError:
             tmp.unlink(missing_ok=True)
             return
+        self.trim()
+
+    def trim(self):
+        """Evict the oldest cached photos beyond cache_max. The cap is soft: on
+        Windows a photo being read can't be deleted, so it goes on the next pass."""
         with self._lock:
             files = list(self.cache_dir.glob("*.jpg"))
             if len(files) > self.cache_max:
@@ -127,7 +132,7 @@ class Flickr30k:
                 for f in files[: len(files) - self.cache_max]:
                     try:
                         f.unlink(missing_ok=True)
-                    except OSError:  # being read right now (Windows); evict next time
+                    except OSError:
                         pass
 
     def warm(self, names, workers=8):

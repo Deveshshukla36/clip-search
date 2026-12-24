@@ -128,8 +128,9 @@ def test_remote_reads_match_local_and_are_cached(world, tmp_path, monkeypatch):
     assert rd.bytes(names[0]) == ds.bytes(names[0]) and cdn.gets == 1  # second read from disk cache
     cdn.expire_next = True
     assert rd.bytes(names[1]) == ds.bytes(names[1]) and cdn.heads == 2  # 403 -> URL resolved again
-    rd.warm(names)
-    assert len(list((tmp_path / "cache").glob("*.jpg"))) <= 4  # cache stays capped
+    rd.warm(names)  # 8 threads at once: the cap may lag by a file while photos are being read
+    rd.trim()
+    assert len(list((tmp_path / "cache").glob("*.jpg"))) == 4  # oldest evicted once reads finish
 
 
 def test_text_only_mode_hides_upload(world, monkeypatch):
